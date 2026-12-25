@@ -1,41 +1,62 @@
 # Operators and backends
 
-A Firefly module defines a computation in Python. Its tensor operations
-produce a graph. A backend executes that graph on a device.
+Firefly has three layers. The Python API turns a computation into a graph.
+The graph is a list of ONNX operators. A backend executes the graph on a
+device. The layers meet only at the graph, which is why the same model runs
+on NumPy and on ONNX Runtime without changes.
 
-## Graph representation
+```mermaid
+flowchart LR
+    api["Modules and tensor operations"] --> ir["Graph of ONNX operators"]
+    ir --> np["NumPy backend"]
+    ir --> ort["ONNX Runtime backend"]
+    ir --> file["ONNX file or FNNX bundle"]
+```
 
-A graph contains named inputs, stored values called initializers, an
-ordered sequence of nodes and the requested outputs. Each node represents
-one ONNX operator. A single Firefly function or layer can produce several nodes.
+## The graph
 
-`Tensor.graph` contains the computation for that tensor. `Graph.nodes` lists
-the top-level nodes. `Graph.walk_nodes()` also visits the nested graphs
-inside [branches, scans and loops](control-flow.md).
+Every tensor carries the graph that computes it.
 
-The same representation is used for forward and gradient graphs. This
-allows a backend to support training through its operator implementations.
-Firefly defines the gradient rules centrally.
+```python
+import firefly as ff
+
+layer = ff.nn.Linear(3, 2)
+output = layer(ff.tensor([1.0, 2.0, 3.0]))
+print([node.op_type for node in output.graph.nodes])
+# ['Transpose', 'MatMul', 'Add']
+```
+
+One call to a layer became three nodes, and each node is one ONNX operator.
+Around the nodes, the graph lists its inputs, its outputs and its
+initializers. Inputs are values supplied at run time, here the data tensor.
+Initializers are values stored in the graph, here the weight and the bias.
+
+`Graph.nodes` holds the top level only. A [branch, scan or loop](control-flow.md)
+is a single node with its body stored as a nested graph, and
+`Graph.walk_nodes()` visits those bodies too.
+
+Calling `backward()` produces a gradient graph in the same form. Firefly
+defines the gradient of each operator once, in terms of other operators. A
+backend therefore never implements a backward pass. It executes operators,
+and training comes with that.
 
 ## Operators
 
-The [operator registry](../firefly/ir/registry.py) defines the supported
-subset of ONNX opset 24. Each entry specifies inputs, outputs, attributes
-and allowed dtypes. Backend support depends on the operator, dtype and device.
+The [operator registry](../firefly/ir/registry.py) lists the operators a
+graph may contain. It covers a subset of ONNX opset 24 and records the
+inputs, attributes and dtypes of each operator. The functions under `ff` and
+`ff.nn` are wrappers that emit one or several of these operators, as
+`Linear` did above. To find a function, search the installed API with
+`uv run python -m firefly --search TEXT`.
 
-| Operation | Python API |
-| --- | --- |
-| Indexing and updates | `ff.gather`, `ff.gather_nd`, `ff.scatter_elements`, `ff.scatter_nd` |
-| Tensor composition | `ff.stack`, `ff.concat`, `ff.einsum`, `ff.matmul` |
-| Token routing | `ff.topk`, `ff.cumsum`, `ff.segment_reduce`, `ff.sparse_moe` |
-| Attention | `ff.scaled_dot_product_attention`, `ff.rotary_embedding`, `ff.rms_norm` |
-| Spatial operations | `ff.conv2d`, `ff.conv_transpose2d`, `ff.interpolate`, `ff.grid_sample` |
-| Quantization | `ff.quantize_linear`, `ff.dequantize_linear`, `ff.qlinear_conv` |
+A backend does not have to implement every operator for every dtype. When a
+graph contains one that the backend lacks, compilation fails with a
+`BackendCapabilityError` that names it.
 
 ## Devices
 
-A placement identifies the backend and the device that owns a tensor's data.
-Firefly defaults to ONNX Runtime on CPU when installed, otherwise NumPy.
+A tensor lives on a placement, a string that names a backend and a device
+together.
 
 | Placement | Backend | Device |
 | --- | --- | --- |
@@ -43,30 +64,57 @@ Firefly defaults to ONNX Runtime on CPU when installed, otherwise NumPy.
 | `ort` or `ort:cpu` | [ONNX Runtime](../firefly/backends/ort.py) | CPU |
 | `ort:cuda` or `ort:cuda:<index>` | ONNX Runtime with the CUDA provider | GPU |
 
-`ff.default_device` sets the default placement for new tensors within its
-scope. `Tensor.to(placement)` returns a tensor on the requested device.
-`Module.to(placement)` moves the module's parameters and buffers.
+New tensors and layers use the default placement. That is `ort:cpu` when
+ONNX Runtime is installed and `numpy` otherwise. `ff.default_device` changes
+the default inside a `with` block.
 
-[FNNX C](../README.md#c-inference) is a separate compilation path for inference.
-It has no tensor placement.
+```python
+with ff.default_device("numpy"):
+    model = ff.nn.Linear(3, 2)
 
-## Backend interface
+model.to("ort:cpu")
+```
 
-The [backend protocol](../firefly/backends/base.py) separates tensor storage
-from graph execution. Each backend defines its own storage type.
+A graph runs on one placement, so combining tensors from two placements
+raises an error. `Tensor.to` returns a copy on the requested placement.
+`Module.to` moves a module's parameters and buffers and replaces the
+parameter objects in the process. An optimizer holds on to the objects it
+was given, so move the model first and create the optimizer afterwards.
 
-| Member | Responsibility |
-| --- | --- |
-| `name`, `capabilities` | Identify the backend and its supported operators, dtypes and devices |
-| `store`, `transfer`, `to_numpy` | Create device storage, move it between devices and read it as a NumPy array |
-| `compile` | Prepare a graph for a specific device and return a `CompiledGraph` |
-| `execute` | Bind inputs by name and return results in graph output order |
-| `compile_count` | Report the number of compilations |
+C inference is not a placement. It is compiled from an exported bundle and
+runs without Firefly, as described under [C inference](../README.md#c-inference).
 
-The [runtime registry](../firefly/backends/runtime.py) maps backend names to
-implementations. The [placement parser](../firefly/placement.py) defines
-which backend names and devices the tensor API accepts.
+## Adding a backend
 
-`ff.testing.compare_backends` runs one graph with the same inputs on multiple
-placements. The first placement supplies the reference values. The report
-includes the maximum absolute difference for each output.
+A backend implements the [backend protocol](../firefly/backends/base.py).
+The protocol follows the life of one evaluation. `store` copies a NumPy
+array to a device and returns the backend's own storage type. `compile`
+prepares a graph for a device and returns a `CompiledGraph`. `execute` runs
+a compiled graph on stored inputs, matched by name, and returns the outputs
+in graph order. `to_numpy` reads a result back. `transfer` moves storage
+between devices of the same backend.
+
+Two properties describe the backend to the rest of Firefly. `capabilities`
+declares the operators, dtypes and devices it supports. `compile_count`
+reports how many graphs it has compiled, which tests use to check that a
+cached graph was reused.
+
+A new backend becomes available after two additions. `register_backend` in
+the [runtime registry](../firefly/backends/runtime.py) maps its name to the
+implementation. The [placement parser](../firefly/placement.py) decides
+which placement strings the tensor API accepts, so it has to learn the new
+name as well.
+
+To check a backend against an existing one, `ff.testing.compare_backends`
+runs one graph with the same inputs on several placements. The first
+placement supplies the reference values.
+
+```python
+import numpy as np
+
+graph = output.graph
+inputs = {value.name: np.ones(value.shape, np.float32) for value in graph.inputs}
+report = ff.testing.compare_backends(graph, inputs, ("numpy", "ort:cpu"))
+print(report.passed, report.outputs[0].max_abs_difference)
+# True 0.0
+```

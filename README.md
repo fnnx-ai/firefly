@@ -4,126 +4,180 @@
 
 # Firefly
 
-Firefly is a deep learning framework for Python. Models are written as Python
-modules. Their tensor operations form a graph of ONNX operators.
+Firefly is a small deep learning framework for Python with a PyTorch-style API.
 
-**NumPy and ONNX Runtime** execute the graph for training and inference.
-**FNNX C** compiles an exported model for inference.
+- The whole package is under 25,000 lines of Python. That covers tensors,
+  autograd, layers, optimizers and both backends.
+- Execution is lazy. Operations build a graph, and NumPy or ONNX Runtime runs
+  it when a value is requested.
+- The graph is made of [ONNX](https://onnx.ai) operators. A trained model
+  saves as an FNNX bundle, which can be compiled to static C.
 
 ## Installation
 
-Firefly requires Python 3.12 or newer. Install `firefly-nn` for your backend,
-then use `import firefly as ff`.
+Firefly requires Python 3.12 or newer.
 
-| What you need | Command |
+```bash
+uv add firefly-nn
+```
+
+The base package runs on NumPy. Two extras add the rest.
+
+| Extra | Adds |
 | --- | --- |
-| NumPy | `uv add firefly-nn` |
-| NumPy and ONNX Runtime | `uv add 'firefly-nn[ort]'` |
-| FNNX C export tools | `uv add 'firefly-nn[compiler]'` |
+| `firefly-nn[ort]` | ONNX Runtime backend, the default when installed |
+| `firefly-nn[compiler]` | FNNX compiler that turns an exported model into C |
 
-## Reference
+## Quick start
 
-Run `uv run python -m firefly` to list the installed API. Append `--search TEXT`
-to search names and descriptions, or a name such as `ff.nn.Linear` or
-`ff.Tensor.backward` for its signature and usage notes. Add `--json` for
-structured output.
+```python
+import numpy as np
 
-`uv run python -m firefly skills show firefly-nn` prints the agent skill for
-the installed version and lists its training, control flow and export references.
+import firefly as ff
 
-| Topic | Contents |
-| --- | --- |
-| [Model execution](#model-execution) | Tensors, parameters, evaluation and gradients |
-| [Control flow](docs/control-flow.md) | Branches, scans, loops and variable-length state |
-| [Operators and backends](docs/backends.md) | Graph representation, devices and the backend interface |
-| [Saving and loading](#saving-and-loading) | Checkpoints, ONNX files, FNNX bundles and C export |
 
-## Model execution
+class Classifier(ff.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.network = ff.nn.Sequential(
+            ff.nn.Linear(2, 16), ff.nn.ReLU(), ff.nn.Linear(16, 2)
+        )
 
-A module owns the state of a model. Its `forward` method defines how inputs
-and state produce outputs. Calling the module builds the graph for those outputs.
+    def forward(self, points: ff.Tensor) -> ff.Tensor:
+        return self.network(points)
 
-| Type | Role |
-| --- | --- |
-| `ff.Tensor` | Input data or the result of an operation. Each tensor has a shape, dtype and device. |
-| `ff.Parameter` | A tensor registered for optimization when assigned to a module. |
-| `ff.nn.Module` | Groups parameters, child modules and buffers. Buffers hold state such as running statistics. |
 
-### Evaluation
+rng = np.random.default_rng(0)
+points = rng.normal(size=(256, 2)).astype(np.float32)
+labels = (points[:, 0] * points[:, 1] > 0).astype(np.int64)
 
-Tensor operations are lazy. Each result records the operations needed to
-compute it. The backend runs those operations when a value is requested.
+model = Classifier()
+optimizer = ff.optim.Adam(model.parameters(), lr=0.05)
 
-- `Tensor.item()` returns a Python scalar from a one-element tensor.
-- `Tensor.numpy()` returns a NumPy array.
-- `ff.eval` evaluates several tensors together so they can share computation.
 
-`Module.eval()` changes how layers such as Dropout and BatchNorm behave.
-It leaves gradient tracking enabled. `Module.train()` restores training mode.
+@ff.graph
+def train_step(points: ff.Tensor, labels: ff.Tensor) -> ff.Tensor:
+    optimizer.zero_grad()
+    loss = ff.cross_entropy(model(points), labels)
+    loss.backward()
+    optimizer.step()
+    return loss
 
-### Gradients and updates
 
-`Tensor.backward()` builds a gradient graph from the forward graph. The same
-backend executes both. Gradients accumulate in `.grad` on leaf tensors with
-`requires_grad=True`. Firefly supports gradients for `float32` and `float64`.
+for _ in range(200):
+    loss = train_step(points, labels)
+print(loss.item())
+```
 
-An optimizer updates its parameters with `step()` and clears accumulated
-gradients with `zero_grad()`. Firefly provides `ff.optim.SGD`, `ff.optim.Adam`
-and `ff.optim.AdamW`.
+`@ff.graph` traces the training step on its first call and reuses the graph
+afterwards. The loop also works without the decorator. Firefly then rebuilds
+the graph on every step.
 
-### Reusing a graph
+The trained model is saved as an FNNX bundle and loaded back as a module.
 
-`@ff.graph` traces a function on its first call and reuses the graph for
-matching inputs. Changes to shape, dtype, device, gradient tracking, Python
-arguments or public scalar layer settings can trigger another trace. Pass
-values that change each step as tensors. Python side effects run only while tracing.
+```python
+model.eval()
+ff.save(
+    model,
+    "classifier.fnnx",
+    inputs={"points": points},
+    dynamic_axes={"points": {0: "batch"}},
+)
 
-For training, put `backward()` and one final optimizer step inside the
-function. Returned tensors are detached snapshots. With `ff.Trainer`, set
-`graph=True` to cache the training step. See the [MLP](examples/mlp.py) and
-[checkpoint](examples/train_and_resume.py) examples.
+restored = ff.load("classifier.fnnx")
+print(restored(points[:8]).numpy().argmax(axis=1))
+```
+
+## How it works
+
+```python
+x = ff.tensor([1.0, 2.0, 3.0], requires_grad=True)
+y = (x * x).sum()       # no arithmetic yet, y is a graph of Mul and ReduceSum
+print(y.item())         # 14.0, computed now by the backend
+y.backward()            # adds the gradient operators to the graph
+print(x.grad.tolist())  # [2.0, 4.0, 6.0]
+```
+
+An operation on a tensor does no arithmetic. It adds an operator to a graph,
+and a backend runs the graph when the program asks for a value. Gradients
+work the same way. `backward()` extends the graph with gradient operators
+instead of running a separate engine. A backend therefore only has to execute
+operators to be able to train. The model also needs no conversion on export,
+because it already consists of ONNX operators.
+
+The device of a tensor decides which backend runs its graph: `numpy`,
+`ort:cpu` or `ort:cuda`. `ff.default_device` sets the device for a block of
+code. [Operators and backends](docs/backends.md) describes this layer.
+
+The price of a graph is that it cannot contain a Python `if` or `while` that
+depends on the value of a tensor. Such decisions are written with `ff.cond`,
+`ff.scan` and `ff.loop`, which [Control flow](docs/control-flow.md) explains
+with examples.
 
 ## Saving and loading
 
-| Format | Save | Load | Contents |
-| --- | --- | --- | --- |
-| Checkpoint | `ff.save_checkpoint` | `ff.load_checkpoint` | Model state, optimizer state and random state |
-| ONNX | `ff.onnx.save` | `ff.onnx.load` | Forward graph and weights |
-| FNNX | `ff.save` | `ff.load` | ONNX model and bundle metadata |
+The format depends on what happens to the model next.
 
-A checkpoint restores state into an existing model and optimizer. Loading
-an ONNX file or FNNX bundle creates a module from the stored graph.
+| Format | Functions | Use it to |
+| --- | --- | --- |
+| Checkpoint | `ff.save_checkpoint`, `ff.load_checkpoint` | Continue training later |
+| FNNX | `ff.save`, `ff.load` | Deploy the model or compile it to C |
+| ONNX | `ff.onnx.save`, `ff.onnx.load` | Exchange models with other frameworks and runtimes |
 
-### Model export
+A checkpoint holds model, optimizer and random state, and restores them into
+a model that the code constructs first. The other two formats store the graph
+itself. Loading one needs no model class and returns a module that can run
+or be trained further. The [fine-tuning example](examples/onnx_finetune.py)
+does this with a model exported from PyTorch.
 
-Both exporters trace the module in its current mode. For inference, the
-module should be in evaluation mode. The `inputs` argument supplies the
-shapes and dtypes for tracing. Shapes are fixed unless `dynamic_axes`
-declares variable dimensions.
-
-Firefly imports and exports ONNX opset 24. On import, `parameters="all"`
-makes eligible floating-point initializers trainable. `"none"` freezes them.
-A sequence of names selects individual parameters.
+A stored graph is the model as it was traced, including its mode. Dropout
+and BatchNorm behave differently during training, so call `model.eval()`
+before saving a model for inference.
 
 ### C inference
 
-The FNNX C compiler takes a static FNNX bundle. The `static=True` option on
-`ff.save` validates the bundle before writing it. Compilation is a separate
-step. [Loops](docs/control-flow.md#loop) require an explicit iteration bound
-for C inference.
+The FNNX compiler turns a bundle into C source. Every shape in the bundle
+must be fixed, which `static=True` checks at save time.
 
-## Development
+```python
+from fnnx.extras.compilers import c
 
-From a checkout,
-`uv sync --locked --extra compiler --extra ort` installs the development
-environment with ONNX Runtime and the FNNX C compiler.
+ff.save(model, "classifier.fnnx", inputs={"points": points[:1]}, static=True)
+c.compile_bundle("classifier.fnnx", "classifier_c", prefix="classifier")
+```
 
-[Runnable examples](examples/) and the [foundations tutorial](tutorials/1_foundations/step1_autograd_ops.md)
-are separate from the reference. The tutorial uses its own NumPy implementation.
+The output is `classifier_c/classifier.h`, a single C99 header that allocates
+no memory and links only against libm. For the same reason a
+[loop](docs/control-flow.md#repeating-until-a-condition) compiles only with
+an iteration bound.
+
+## Documentation
+
+- [Examples](examples/) cover an MLP, CNN, LSTM, U-Net, mini GPT, mixture of
+  experts, checkpoint resume and C inference. Run one with
+  `uv run python -m examples.mlp`.
+- [Control flow](docs/control-flow.md) describes branches, scans, loops and
+  variable-length state.
+- [Operators and backends](docs/backends.md) describes the supported
+  operators, devices and the backend interface.
+- The API reference is a command. `uv run python -m firefly --search attention`
+  finds a symbol. `uv run python -m firefly ff.nn.Linear` prints its signature
+  and usage notes.
+- Coding agents can read the bundled skill with
+  `uv run python -m firefly skills show firefly-nn`.
+- The [foundations tutorial](tutorials/1_foundations/step1_autograd_ops.md)
+  builds a small NumPy framework from scratch. It is independent of this
+  package.
 
 ## Contributing
 
-Run `uv run pytest`, `uv run mypy` and `uv run ruff check .` before opening a pull request.
+```bash
+uv sync --locked --extra compiler --extra ort
+uv run pytest
+uv run mypy
+uv run ruff check .
+```
+
 For questions, open an issue or join [Discord](https://discord.com/invite/YDAbwuWK7V).
 
 Related projects include [scikit-llm](https://github.com/iryna-kondr/scikit-llm),
@@ -134,10 +188,9 @@ Related projects include [scikit-llm](https://github.com/iryna-kondr/scikit-llm)
 ```bibtex
 @software{FireFly,
   author = {Oleh Kostromin and Iryna Kondrashchenko},
-  year = {2024},
-  publisher = {beastbyte.ai},
-  address = {Linz, Austria},
+  year = {2026},
+  organization = {fnnx.ai},
   title = {FireFly: A DIY Deep Learning Framework},
-  url = {https://github.com/BeastByteAI/firefly}
+  url = {https://github.com/fnnx-ai/firefly}
 }
 ```
