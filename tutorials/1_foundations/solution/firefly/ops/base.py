@@ -1,26 +1,29 @@
-import numpy as np
 from abc import ABC, abstractmethod
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+Array = NDArray[np.number[Any]]
 
 
 class BaseOp(ABC):
-
     differentiable: bool
 
     @abstractmethod
-    def forward(self, *buffers: np.ndarray, **kwargs) -> np.ndarray:
+    def forward(self, *buffers: Array, **kwargs: object) -> Array:
         pass
 
     @abstractmethod
-    def backward(self, grad: np.ndarray) -> tuple[np.ndarray, ...]:
+    def backward(self, grad: Array) -> tuple[Array, ...]:
         pass
 
 
 class DiffOp(BaseOp):
-
     differentiable = True
 
-    def maybe_debroadcast_grad(self, grad: np.ndarray, input: np.ndarray) -> np.ndarray:
-        input_shape = input.shape
+    def maybe_debroadcast_grad(self, grad: Array, source: Array) -> Array:
+        input_shape = source.shape
         grad_shape = grad.shape
 
         if input_shape == grad_shape:
@@ -48,8 +51,7 @@ class DiffOp(BaseOp):
 
 
 class NonDiffOp(BaseOp):
-
     differentiable = False
 
-    def backward(self, grad: np.ndarray) -> tuple[np.ndarray, ...]:
+    def backward(self, grad: Array) -> tuple[Array, ...]:
         raise RuntimeError("Called `backward()` of non-differentiable operation")

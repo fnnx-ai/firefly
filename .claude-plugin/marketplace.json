@@ -1,0 +1,12 @@
+{
+  "name": "firefly",
+  "description": "Build, train, and export neural networks with Firefly.",
+  "owner": { "name": "BeastByteAI" },
+  "plugins": [
+    {
+      "name": "firefly",
+      "source": "./skills/firefly",
+      "description": "Points agents to the skill shipped with the installed version of firefly-nn."
+    }
+  ]
+}

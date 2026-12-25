@@ -1,19 +1,15 @@
-from firefly.ops.base import DiffOp
 import numpy as np
 
-
-import numpy as np
-from firefly.ops.base import DiffOp
+from firefly.ops.base import Array, DiffOp
 
 
 class MatMul(DiffOp):
-    def forward(self, *buffers: np.ndarray, **kwargs) -> np.ndarray:
+    def forward(self, *buffers: Array, **kwargs: object) -> Array:
         assert len(buffers) == 2, "MatMul requires exactly 2 inputs"
         self.inputs = buffers
-        result = self.inputs[0] @ self.inputs[1]
-        return result
+        return self.inputs[0] @ self.inputs[1]
 
-    def backward(self, grad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def backward(self, grad: Array) -> tuple[Array, Array]:
         a, b = self.inputs
 
         axes_a = list(range(a.ndim))

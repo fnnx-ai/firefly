@@ -1,12 +1,15 @@
-from firefly.nn.module import Module
-from firefly.tensor import Tensor
-from firefly.nn.layers.linear import Linear
-from firefly.nn.optimizers.sgd import SGD
 import numpy as np
+
+from firefly.nn.layers.linear import Linear as Linear
+from firefly.nn.module import Module
+from firefly.nn.optimizers.sgd import SGD as SGD
+from firefly.tensor import Tensor
 
 
 class MLP(Module):
-    def __init__(self, input_size=10, hidden_size=32, output_size=1):
+    def __init__(
+        self, input_size: int = 10, hidden_size: int = 32, output_size: int = 1
+    ) -> None:
         # TODO
         raise NotImplementedError("This method needs to be implemented.")
 
@@ -31,7 +34,7 @@ y = Tensor(X.to_numpy() @ true_weights + np.random.normal(size=(N_SAMPLES, 1)) *
 model = MLP()
 
 
-def loss_fn(y_pred, y_true):
+def loss_fn(y_pred: Tensor, y_true: Tensor) -> Tensor:
     # TODO
     raise NotImplementedError("Loss function needs to be implemented.")
 
@@ -39,6 +42,6 @@ def loss_fn(y_pred, y_true):
 optimizer = ...  # TODO
 
 epochs = 10
-for epoch in range(epochs):
+for _epoch in range(epochs):
     # TODO
     raise NotImplementedError("This part needs to be implemented.")

@@ -1,0 +1,134 @@
+[project]
+name = "firefly-nn"
+version = "0.1.0"
+description = "A lazy deep-learning framework with a portable ONNX graph language."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fnnx>=0.0.13,<0.3.0",
+    "numpy",
+    "onnx>=1.19",
+]
+
+[project.urls]
+Repository = "https://github.com/BeastByteAI/firefly"
+
+[project.optional-dependencies]
+luml = [
+    "luml-sdk>=0.2,<0.3",
+]
+ort = [
+    "fnnx[core]>=0.0.13,<0.3.0",
+    "onnxruntime>=1.24",
+]
+compiler = [
+    "fnnx[compiler]>=0.2.0,<0.3.0",
+]
+
+[dependency-groups]
+cgen = [
+    "fnnx[compiler]>=0.2.0,<0.3.0",
+]
+dev = [
+    "mypy>=1.15",
+    "onnxruntime>=1.24",
+    "onnxscript>=0.7",
+    "pytest>=9.0",
+    "ruff>=0.11",
+    "torch>=2.5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["firefly"]
+
+[tool.uv]
+default-groups = ["dev", "cgen"]
+conflicts = [
+    [{ extra = "luml" }, { extra = "compiler" }],
+    [{ extra = "luml" }, { group = "cgen" }],
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+indent-width = 4
+src = ["firefly", "tests", "examples", "benchmarks"]
+
+[tool.ruff.lint]
+select = [
+    "A",
+    "ANN",
+    "B",
+    "C4",
+    "C90",
+    "E",
+    "F",
+    "I",
+    "N",
+    "PT",
+    "RET",
+    "SIM",
+    "T20",
+    "UP",
+    "W",
+]
+ignore = [
+    "ANN002",
+    "ANN003",
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+force-wrap-aliases = true
+known-first-party = ["firefly"]
+split-on-trailing-comma = true
+
+[tool.ruff.lint.per-file-ignores]
+"firefly/__init__.py" = ["A004"]
+"firefly/dtypes.py" = ["A001"]
+"firefly/functional.py" = ["A001", "A002"]
+"firefly/nn/functional.py" = ["A002"]
+"firefly/nn/layers.py" = ["A002"]
+"firefly/quantization.py" = ["A002"]
+"tests/test_dtypes.py" = ["A004"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "auto"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["firefly", "tests", "examples", "benchmarks"]
+pretty = true
+show_error_codes = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = "luml.*"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "-v",
+    "--tb=short",
+    "--strict-config",
+    "--strict-markers",
+]

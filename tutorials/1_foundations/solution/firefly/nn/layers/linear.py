@@ -1,10 +1,12 @@
-from firefly.tensor import Tensor
-from firefly.nn.parameter import Parameter
 from firefly.nn.module import Module
+from firefly.nn.parameter import Parameter
+from firefly.tensor import Tensor
 
 
 class Linear(Module):
-    def __init__(self, in_features, out_features, use_bias=True):
+    def __init__(
+        self, in_features: int, out_features: int, use_bias: bool = True
+    ) -> None:
         super().__init__()
         self.weight = Parameter(shape=(in_features, out_features))
         if use_bias:

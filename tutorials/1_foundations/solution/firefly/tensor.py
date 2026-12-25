@@ -1,30 +1,35 @@
 from __future__ import annotations
+
 import numpy as np
-from firefly.ops.base import BaseOp
-from firefly.ops import Mul, MatMul, Add, Sub, Div, ReLU, ReduceSum
-from typing import Type
+from numpy.typing import ArrayLike
+
+from firefly.ops import Add, Div, MatMul, Mul, ReduceSum, ReLU, Sub
+from firefly.ops.base import Array, BaseOp
 
 
 class Tensor:
     def __init__(
         self,
-        data: np.ndarray | float | int | list | tuple,
-        requires_grad=False,
-        store_grad_non_leaf=False,
-    ):
+        data: ArrayLike,
+        requires_grad: bool = False,
+        store_grad_non_leaf: bool = False,
+    ) -> None:
         if isinstance(data, float):
             data = np.array([data], dtype=np.float32)
         elif isinstance(data, int):
             data = np.array([data], dtype=np.int64)
-        self.buffer = np.asarray(data)
+        self.buffer: Array = np.asarray(data)
         self.requires_grad = requires_grad
         self.store_grad_non_leaf = store_grad_non_leaf
-        self.grad = None
+        self.grad: Tensor | None = None
         self.creator: BaseOp | None = None
         self.parents: tuple[Tensor, ...] | None = None
 
     def __repr__(self) -> str:
-        return f"Tensor({self.buffer}, shape = {self.buffer.shape}, requires_grad = {self.requires_grad})"
+        return (
+            f"Tensor({self.buffer}, shape = {self.buffer.shape}, "
+            f"requires_grad = {self.requires_grad})"
+        )
 
     def __matmul__(self, other: Tensor) -> Tensor:
         return apply_op(MatMul, self, other)
@@ -47,10 +52,10 @@ class Tensor:
     def reduce_sum(self, axis: int | None = None, keepdims: bool = False) -> Tensor:
         return apply_op(ReduceSum, self, axis=axis, keepdims=keepdims)
 
-    def to_numpy(self) -> np.ndarray:
+    def to_numpy(self) -> Array:
         return self.buffer.copy()
 
-    def backward(self, grad_output=None):
+    def backward(self, grad_output: Tensor | None = None) -> None:
         if not self.requires_grad:
             return
 
@@ -71,19 +76,19 @@ class Tensor:
             grad_inputs = self.creator.backward(
                 grad_output.buffer
             )  # only propagate new grad
-            for inp, grad in zip(self.parents, grad_inputs):
+            for inp, grad in zip(self.parents, grad_inputs, strict=True):
                 inp.backward(Tensor(grad))
 
-    def zero_grad(self):
+    def zero_grad(self) -> None:
         self.grad = None
 
 
-def apply_op(op_class: Type[BaseOp], *args: Tensor, **kwargs):
+def apply_op(op_class: type[BaseOp], *args: Tensor, **kwargs: object) -> Tensor:
     op = op_class()
     result_buffer = op.forward(*[arg.buffer for arg in args], **kwargs)
     result = Tensor(
         result_buffer,
-        requires_grad=(any((arg.requires_grad for arg in args)) and op.differentiable),
+        requires_grad=(any(arg.requires_grad for arg in args) and op.differentiable),
     )
     if result.requires_grad:
         result.creator = op
