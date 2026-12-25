@@ -1,0 +1,65 @@
+from firefly.ir.gradients import build_backward_graph
+from firefly.ir.inference import (
+    InferenceInput,
+    MissingInferenceDataError,
+    ShapeInferenceError,
+    ValueSpec,
+    infer_node_outputs,
+    infer_outputs,
+)
+from firefly.ir.model import (
+    Array,
+    AttributeValue,
+    Graph,
+    Initializer,
+    Node,
+    Shape,
+    Value,
+)
+from firefly.ir.registry import (
+    OPERATOR_REGISTRY,
+    OPSET_VERSION,
+    PROFILE_OPERATORS,
+    AttributeKind,
+    AttributeSchema,
+    DTypeConstraint,
+    Operator,
+    OperatorRegistry,
+    ParameterOption,
+    ValueSchema,
+)
+from firefly.ir.validation import (
+    GraphValidationError,
+    validate_graph,
+    validate_node,
+)
+
+__all__ = [
+    "OPERATOR_REGISTRY",
+    "OPSET_VERSION",
+    "PROFILE_OPERATORS",
+    "Array",
+    "AttributeKind",
+    "AttributeSchema",
+    "AttributeValue",
+    "DTypeConstraint",
+    "Graph",
+    "GraphValidationError",
+    "InferenceInput",
+    "Initializer",
+    "MissingInferenceDataError",
+    "Node",
+    "Operator",
+    "OperatorRegistry",
+    "ParameterOption",
+    "Shape",
+    "ShapeInferenceError",
+    "Value",
+    "ValueSpec",
+    "ValueSchema",
+    "infer_node_outputs",
+    "infer_outputs",
+    "validate_graph",
+    "validate_node",
+    "build_backward_graph",
+]

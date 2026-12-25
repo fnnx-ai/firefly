@@ -1,12 +1,17 @@
-from firefly.nn.module import Module
-from firefly.tensor import Tensor
-from firefly.nn.layers.linear import Linear
-from firefly.nn.optimizers.sgd import SGD
+import sys
+
 import numpy as np
+
+from firefly.nn.layers.linear import Linear
+from firefly.nn.module import Module
+from firefly.nn.optimizers.sgd import SGD
+from firefly.tensor import Tensor
 
 
 class MLP(Module):
-    def __init__(self, input_size=10, hidden_size=32, output_size=1):
+    def __init__(
+        self, input_size: int = 10, hidden_size: int = 32, output_size: int = 1
+    ) -> None:
         super().__init__()
         self.fc1 = Linear(input_size, hidden_size)
         self.fc2 = Linear(hidden_size, output_size)
@@ -14,8 +19,7 @@ class MLP(Module):
     def forward(self, x: Tensor) -> Tensor:
         y = self.fc1(x)
         y = y.relu()
-        y = self.fc2(y)
-        return y
+        return self.fc2(y)
 
 
 ### data gen start
@@ -34,7 +38,7 @@ y = Tensor(X.to_numpy() @ true_weights + np.random.normal(size=(N_SAMPLES, 1)) *
 model = MLP()
 
 
-def loss_fn(y_pred, y_true):
+def loss_fn(y_pred: Tensor, y_true: Tensor) -> Tensor:
     loss = y_pred - y_true
     loss = loss * loss
     return loss.reduce_sum() / n_samples_tensor
@@ -49,4 +53,4 @@ for epoch in range(epochs):
     loss = loss_fn(outputs, y)
     loss.backward()
     optimizer.step()
-    print(f"Epoch [{epoch + 1}/{epochs}], Loss: {loss.to_numpy()}")
+    sys.stdout.write(f"Epoch [{epoch + 1}/{epochs}], Loss: {loss.to_numpy()}\n")

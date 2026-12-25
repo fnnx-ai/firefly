@@ -1,0 +1,6 @@
+{
+  "name": "firefly",
+  "description": "Points agents to the skill shipped with the installed version of firefly-nn.",
+  "version": "0.1.0",
+  "author": { "name": "BeastByteAI" }
+}

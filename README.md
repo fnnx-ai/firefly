@@ -1,122 +1,143 @@
 <div align="center">
-  <img alt="logo" src="https://gist.githubusercontent.com/OKUA1/55e2fb9dd55673ec05281e0247de6202/raw/d7d7ffd7f6b51ba3b314717ea133d31d26c943d2/firefly.svg" height = "250">
+  <img alt="Firefly logo" src="https://fnnx.ai/logos/firefly.svg" width="250" height="250">
 </div>
 
+# Firefly
 
-<h4 align="center">A DIY Deep Learning Framework</h4>
+Firefly is a deep learning framework for Python. Models are written as Python
+modules. Their tensor operations form a graph of ONNX operators.
 
-_FireFly_ is an educational project that aims to provide a simple and easy-to-understand implementation of a deep learning framework. While it is not intended to compete with bigger projects like TensorFlow or PyTorch, it is a great way to get a better intuition of how such frameworks work under the hood.
+**NumPy and ONNX Runtime** execute the graph for training and inference.
+**FNNX C** compiles an exported model for inference.
 
-## How does it work? 
+## Installation
 
-You can re-create the framework completely from scratch by following the [tutorials](https://github.com/BeastByteAI/firefly/tree/main/tutorials). The framework is built on top of NumPy and only takes a couple of hours to implement the first version (covered in `1_foundations` tutorial). At this point, it is already possible to train simple MLPs using a high-level API similar to PyTorch.
+Firefly requires Python 3.12 or newer. Install `firefly-nn` for your backend,
+then use `import firefly as ff`.
 
-If you have any questions or need help, feel free to open an issue or reach out to us on [Discord](https://discord.com/invite/YDAbwuWK7V).
+| What you need | Command |
+| --- | --- |
+| NumPy | `uv add firefly-nn` |
+| NumPy and ONNX Runtime | `uv add 'firefly-nn[ort]'` |
+| FNNX C export tools | `uv add 'firefly-nn[compiler]'` |
+
+## Reference
+
+Run `uv run python -m firefly` to list the installed API. Append `--search TEXT`
+to search names and descriptions, or a name such as `ff.nn.Linear` or
+`ff.Tensor.backward` for its signature and usage notes. Add `--json` for
+structured output.
+
+`uv run python -m firefly skills show firefly-nn` prints the agent skill for
+the installed version and lists its training, control flow and export references.
+
+| Topic | Contents |
+| --- | --- |
+| [Model execution](#model-execution) | Tensors, parameters, evaluation and gradients |
+| [Control flow](docs/control-flow.md) | Branches, scans, loops and variable-length state |
+| [Operators and backends](docs/backends.md) | Graph representation, devices and the backend interface |
+| [Saving and loading](#saving-and-loading) | Checkpoints, ONNX files, FNNX bundles and C export |
+
+## Model execution
+
+A module owns the state of a model. Its `forward` method defines how inputs
+and state produce outputs. Calling the module builds the graph for those outputs.
+
+| Type | Role |
+| --- | --- |
+| `ff.Tensor` | Input data or the result of an operation. Each tensor has a shape, dtype and device. |
+| `ff.Parameter` | A tensor registered for optimization when assigned to a module. |
+| `ff.nn.Module` | Groups parameters, child modules and buffers. Buffers hold state such as running statistics. |
+
+### Evaluation
+
+Tensor operations are lazy. Each result records the operations needed to
+compute it. The backend runs those operations when a value is requested.
+
+- `Tensor.item()` returns a Python scalar from a one-element tensor.
+- `Tensor.numpy()` returns a NumPy array.
+- `ff.eval` evaluates several tensors together so they can share computation.
+
+`Module.eval()` changes how layers such as Dropout and BatchNorm behave.
+It leaves gradient tracking enabled. `Module.train()` restores training mode.
+
+### Gradients and updates
+
+`Tensor.backward()` builds a gradient graph from the forward graph. The same
+backend executes both. Gradients accumulate in `.grad` on leaf tensors with
+`requires_grad=True`. Firefly supports gradients for `float32` and `float64`.
+
+An optimizer updates its parameters with `step()` and clears accumulated
+gradients with `zero_grad()`. Firefly provides `ff.optim.SGD`, `ff.optim.Adam`
+and `ff.optim.AdamW`.
+
+### Reusing a graph
+
+`@ff.graph` traces a function on its first call and reuses the graph for
+matching inputs. Changes to shape, dtype, device, gradient tracking, Python
+arguments or public scalar layer settings can trigger another trace. Pass
+values that change each step as tensors. Python side effects run only while tracing.
+
+For training, put `backward()` and one final optimizer step inside the
+function. Returned tensors are detached snapshots. With `ff.Trainer`, set
+`graph=True` to cache the training step. See the [MLP](examples/mlp.py) and
+[checkpoint](examples/train_and_resume.py) examples.
+
+## Saving and loading
+
+| Format | Save | Load | Contents |
+| --- | --- | --- | --- |
+| Checkpoint | `ff.save_checkpoint` | `ff.load_checkpoint` | Model state, optimizer state and random state |
+| ONNX | `ff.onnx.save` | `ff.onnx.load` | Forward graph and weights |
+| FNNX | `ff.save` | `ff.load` | ONNX model and bundle metadata |
+
+A checkpoint restores state into an existing model and optimizer. Loading
+an ONNX file or FNNX bundle creates a module from the stored graph.
+
+### Model export
+
+Both exporters trace the module in its current mode. For inference, the
+module should be in evaluation mode. The `inputs` argument supplies the
+shapes and dtypes for tracing. Shapes are fixed unless `dynamic_axes`
+declares variable dimensions.
+
+Firefly imports and exports ONNX opset 24. On import, `parameters="all"`
+makes eligible floating-point initializers trainable. `"none"` freezes them.
+A sequence of names selects individual parameters.
+
+### C inference
+
+The FNNX C compiler takes a static FNNX bundle. The `static=True` option on
+`ff.save` validates the bundle before writing it. Compilation is a separate
+step. [Loops](docs/control-flow.md#loop) require an explicit iteration bound
+for C inference.
+
+## Development
+
+From a checkout,
+`uv sync --locked --extra compiler --extra ort` installs the development
+environment with ONNX Runtime and the FNNX C compiler.
+
+[Runnable examples](examples/) and the [foundations tutorial](tutorials/1_foundations/step1_autograd_ops.md)
+are separate from the reference. The tutorial uses its own NumPy implementation.
 
 ## Contributing
 
-There are many ways to contribute to FireFly:
-- Help us extend the framework by implementing new features;
-- Improve the existing codebase by fixing bugs or refactoring the code;
-- Expand the tutorials by adding new topics or improving the existing ones;
-- Help with the documentation;
-- Spread the word about FireFly by sharing it with your friends or on social media;
-- Provide feedback on how we can improve the project or what features you would like to see in the future.
+Run `uv run pytest`, `uv run mypy` and `uv run ruff check .` before opening a pull request.
+For questions, open an issue or join [Discord](https://discord.com/invite/YDAbwuWK7V).
 
-In addition, you can support the project by simply starring ⭐ the repository on GitHub.
-
-Finally, we have several other projects that you might be interested in:
-
-<br>
-<a href="https://github.com/iryna-kondr/scikit-llm">
-  <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/skll_h_dark.svg" >
-  <source media="(prefers-color-scheme: dark)" srcset="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/skllm_h_light.svg">
-  <img alt="Logo" src="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/skll_h_dark.svg" height = "65">
-</picture>
-</a> <br><br>
-<a href="https://github.com/OKUA1/agent_dingo">
-  <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/dingo_h_dark.svg" >
-  <source media="(prefers-color-scheme: dark)" srcset="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/ding_h_light.svg">
-  <img alt="Logo" src="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/dingo_h_dark.svg" height = "65">
-</picture>
-</a> <br><br>
-<a href="https://github.com/OKUA1/falcon">
-  <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/falcon_h_dark.svg" >
-  <source media="(prefers-color-scheme: dark)" srcset="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/falcon_h_light.svg">
-  <img alt="Logo" src="https://gist.githubusercontent.com/OKUA1/ce2167df8e441ce34a9fbc8578b86543/raw/f740c391ec37eaf2f80d5b46f1fa2a989dd45932/dingo_h_dark.svg" height = "65">
-</picture>
-</a>
-
-
-## FAQ 
-
-Q: Why should I use FireFly instead of PyTorch or TensorFlow? \
-A: FireFly is not intended to be a replacement of PyTorch or TensorFlow. It is an educational project, where you have the opportunity to implement the whole framework from scratch. 
-
-Q: Can I use FireFly in production? \
-A: At the moment, FireFly is very minimalistic and lacks many features. In the future we plan to make it more feature-rich, but we are not planning to actively optimize it for speed or memory usage.
-
-Q: Can I contribute to FireFly? \
-A: Yes! We are always looking for contributors. Please see the section above.
-
-Q: Will I be able to follow the tutorials without any prior knowledge? \
-A: The tutorials are designed to be beginner-friendly, but some basic knowledge is beneficial as we are not covering the theory too much. Please see the preface of `1_foundations` tutorial for more information. In addition, FireFly API is loosely similar to PyTorch, so if you have experience with PyTorch, you will find it easier to follow the tutorials.
-
-Q: Are there any docs available? \
-A: At the moment there are no docs as you are expected to implement the framework yourself. However, we are planning to add docs in the future once the framework is more feature-rich.
-
-Q: Can you provide an example of how to use FireFly? \
-A: Sure! Here is an example of how to train a simple MLP model using FireFly.
-```python
-from firefly.nn.module import Module
-from firefly.tensor import Tensor
-from firefly.nn.layers.linear import Linear
-from firefly.nn.optimizers.sgd import SGD
-import numpy as np
-
-class MLP(Module):
-    def __init__(self, input_size=10, hidden_size=32, output_size=1):
-        super().__init__()
-        self.fc1 = Linear(input_size, hidden_size)
-        self.fc2 = Linear(hidden_size, output_size)
-
-    def forward(self, x: Tensor) -> Tensor:
-        y = self.fc1(x)
-        y = y.relu()
-        y = self.fc2(y)
-        return y
-
-X, y = Tensor(...), Tensor(...)
-
-def loss_fn(y_pred, y_true):
-    ...
-
-optimizer = SGD(model.parameters(), lr=0.01)
-
-epochs = 10
-for epoch in range(epochs):
-    optimizer.zero_grad()
-    outputs = model(X)
-    loss = loss_fn(outputs, y)
-    loss.backward()
-    optimizer.step()
-    print(f"Epoch [{epoch+1}/{epochs}], Loss: {loss.to_numpy()}")
-```
+Related projects include [scikit-llm](https://github.com/iryna-kondr/scikit-llm),
+[agent_dingo](https://github.com/OKUA1/agent_dingo) and [falcon](https://github.com/OKUA1/falcon).
 
 ## Citation
 
-You can cite FireFly using the following BibTeX:
-
-```
+```bibtex
 @software{FireFly,
   author = {Oleh Kostromin and Iryna Kondrashchenko},
   year = {2024},
   publisher = {beastbyte.ai},
   address = {Linz, Austria},
   title = {FireFly: A DIY Deep Learning Framework},
-  url = {https://github.com/BeastByteAI/firefly }
+  url = {https://github.com/BeastByteAI/firefly}
 }
 ```

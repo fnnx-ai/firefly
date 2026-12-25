@@ -1,40 +1,35 @@
-# type: ignore
 from __future__ import annotations
+
 from firefly.nn.parameter import Parameter
+from firefly.ops.base import Array
+from firefly.tensor import Tensor
 
 
 class Module:
-    _parameters: (
-        dict[str, Parameter | list[Parameter] | tuple[Parameter, ...]] | None
-    ) = None
-    _modules: dict[str, Module | list[Module] | tuple[Module, ...]] | None = None
+    _parameters: dict[str, Parameter | list[Parameter] | tuple[Parameter, ...]]
+    _modules: dict[str, Module | list[Module] | tuple[Module, ...]]
 
-    def _setup(self):
-        if self._parameters is None:
+    def _setup(self) -> None:
+        if not hasattr(self, "_parameters"):
             object.__setattr__(self, "_parameters", {})
-        if self._modules is None:
+        if not hasattr(self, "_modules"):
             object.__setattr__(self, "_modules", {})
 
-        assert self._parameters is not None
-        assert self._modules is not None
-
-    def forward(self, *ars, **kwargs):
+    def forward(self, x: Tensor, /) -> Tensor:
         raise NotImplementedError("Forward method is not implemented.")
 
-    def __call__(self, *args):
+    def __call__(self, *args: Tensor) -> Tensor:
         return self.forward(*args)
 
-    def __setattr__(self, key, value):
+    def __setattr__(self, key: str, value: object) -> None:
         self._setup()
         # Make sure `_parameteres` and `_modules` are not re-assigned
         if key in {"_parameters", "_modules"}:
             raise ValueError(f"Cannot set attribute {key}.")
-        # if the key already stored remove it for now (e.g. if a Parameter is replaced with e.g. int)
         if key in self._parameters:
             del self._parameters[key]
         if key in self._modules:
             del self._modules[key]
-        # Check if the value is a sequence of Parameters/Modules. Reject mixed sequences.
         if isinstance(value, (list, tuple)):
             n_params = len([i for i in value if isinstance(i, Parameter)])
             n_modules = len([i for i in value if isinstance(i, Module)])
@@ -67,9 +62,9 @@ class Module:
                     parameters.extend(m.get_parameters(discard_non_trainable))
             else:
                 parameters.extend(module.get_parameters(discard_non_trainable))
-        return list(set((parameters)))
+        return list(set(parameters))
 
-    def _gather_state_dict(self, prefix: str = "") -> dict:
+    def _gather_state_dict(self, prefix: str = "") -> dict[str, Array]:
         self._setup()
         state_dict = {}
         for key, parameter in self._parameters.items():
@@ -88,7 +83,7 @@ class Module:
                     state_dict.update(m._gather_state_dict(f"{full_key}.{i}."))
         return state_dict
 
-    def load_state_dict(self, state_dict: dict, prefix: str = ""):
+    def load_state_dict(self, state_dict: dict[str, Array], prefix: str = "") -> None:
         self._setup()
         for key, value in state_dict.items():
             if not key.startswith(prefix):
@@ -110,24 +105,20 @@ class Module:
                     if isinstance(param, Parameter):
                         param.set_state(value)
                     else:
-                        index = int(sub_subkey)
-                        param[index].set_state(value)
-            else:
-                if subkey in self._parameters:
-                    param = self._parameters[subkey]
-                    if isinstance(param, Parameter):
-                        param.set_state(value)
-                    else:
-                        for p in param:
-                            p.set_state(value)
+                        param[int(sub_subkey)].set_state(value)
+            elif subkey in self._parameters:
+                param = self._parameters[subkey]
+                parameters = (param,) if isinstance(param, Parameter) else param
+                for item in parameters:
+                    item.set_state(value)
 
-    def state_dict(self) -> dict:
+    def state_dict(self) -> dict[str, Array]:
         return self._gather_state_dict()
 
-    def train_mode(self):
+    def train_mode(self) -> None:
         for param in self.get_parameters(True):
             param.tensor.requires_grad = True
 
-    def eval_mode(self):
+    def eval_mode(self) -> None:
         for param in self.get_parameters(True):
             param.tensor.requires_grad = False

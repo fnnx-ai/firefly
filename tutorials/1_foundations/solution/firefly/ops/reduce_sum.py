@@ -1,18 +1,25 @@
+from typing import cast
+
 import numpy as np
-from firefly.ops.base import DiffOp
+
+from firefly.ops.base import Array, DiffOp
 
 
 class ReduceSum(DiffOp):
     def forward(
-        self, *buffers: np.ndarray, axis=None, keepdims=False, **kwargs
-    ) -> np.ndarray:
+        self,
+        *buffers: Array,
+        **kwargs: object,
+    ) -> Array:
         assert len(buffers) == 1, "ReduceSum requires exactly 1 input"
         self.buffer = buffers[0]
-        self.axis = axis
-        self.keepdims = keepdims
-        return np.sum(buffers[0], axis=axis, keepdims=keepdims)
+        self.axis = cast(int | tuple[int, ...] | None, kwargs.get("axis"))
+        self.keepdims = bool(kwargs.get("keepdims", False))
+        if self.keepdims:
+            return np.sum(self.buffer, axis=self.axis, keepdims=True)
+        return np.asarray(np.sum(self.buffer, axis=self.axis))
 
-    def backward(self, grad: np.ndarray) -> tuple[np.ndarray, ...]:
+    def backward(self, grad: Array) -> tuple[Array, ...]:
         input_shape = self.buffer.shape
         grad_shape = list(input_shape)
 

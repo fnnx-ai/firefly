@@ -1,12 +1,11 @@
-from firefly.ops.base import DiffOp
-import numpy as np
+from firefly.ops.base import Array, DiffOp
 
 
 class Mul(DiffOp):
-    def forward(self, *buffers: np.ndarray, **kwargs) -> np.ndarray:
+    def forward(self, *buffers: Array, **kwargs: object) -> Array:
         # TODO
         raise NotImplementedError("This method needs to be implemented.")
 
-    def backward(self, grad: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def backward(self, grad: Array) -> tuple[Array, Array]:
         # TODO
         raise NotImplementedError("This method needs to be implemented.")
