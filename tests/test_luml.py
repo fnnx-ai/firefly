@@ -131,7 +131,7 @@ def test_save_model_writes_luml_pipeline_metadata_and_dependencies(
     assert manifest["description"] == "A strict pipeline model."
     assert manifest["producer_name"] == "luml.ai"
     assert manifest["producer_tags"] == [
-        "luml.ai::firefly:v1",
+        "fnnx.ai::firefly:v1",
         "firefly-nn::model:v1",
         "team::candidate:v1",
     ]

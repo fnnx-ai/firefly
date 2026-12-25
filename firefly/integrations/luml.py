@@ -38,7 +38,7 @@ from firefly.onnx import ExampleInputs
 type Dependencies = Literal["default", "all"] | list[str]
 type ExtraCodeModules = list[str] | Literal["auto"] | None
 
-_LUML_PRODUCER_TAG = "luml.ai::firefly:v1"
+_FIREFLY_PRODUCER_TAG = "fnnx.ai::firefly:v1"
 _REGISTRY_METRICS_TAG = "dataforce.studio::registry_metrics:v1"
 
 
@@ -79,7 +79,7 @@ def save_model(
         producer_name=FNNX_PRODUCER_NAME,
         producer_version=_luml_version,
         producer_tags=(
-            _LUML_PRODUCER_TAG,
+            _FIREFLY_PRODUCER_TAG,
             *default_options.producer_tags,
             *(manifest_extra_producer_tags or ()),
         ),
