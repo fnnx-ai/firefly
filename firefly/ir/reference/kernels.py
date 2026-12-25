@@ -1,65 +1,17 @@
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from itertools import product
 from math import erf, prod
-from typing import Literal, Protocol, cast
+from typing import Literal, cast
 
 import numpy as np
 
-from firefly.ir.model import Array, AttributeValue, Value
-from firefly.ir.spatial import grid_sample_kernel, resize_kernel
+from firefly.ir.model import Array
+from firefly.ir.reference.context import ReferenceKernel, ReferenceKernelContext
+from firefly.ir.reference.control import control_kernel
+from firefly.ir.reference.spatial import grid_sample_kernel, resize_kernel
 
 
-class _Body(Protocol):
-    def run(self, inputs: Mapping[str, Array]) -> tuple[Array, ...]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class NumpyKernelContext:
-    op_type: str
-    inputs: tuple[Array | None, ...]
-    attributes: Mapping[str, AttributeValue]
-    outputs: tuple[Value, ...]
-    random_state: np.random.RandomState | None = None
-    scope: Mapping[str, Array] = field(default_factory=dict)
-    bodies: Mapping[str, _Body] = field(default_factory=dict)
-
-    def input(self, index: int) -> Array:
-        value = self.inputs[index]
-        if value is None:
-            raise ValueError(f"Required input at index {index} is omitted.")
-        return value
-
-    def int_attribute(self, name: str) -> int:
-        value = self.attributes[name]
-        if type(value) is not int:
-            raise TypeError(f"Attribute {name!r} must be an integer.")
-        return value
-
-    def float_attribute(self, name: str) -> float:
-        value = self.attributes[name]
-        if type(value) is not float:
-            raise TypeError(f"Attribute {name!r} must be a float.")
-        return value
-
-    def ints_attribute(self, name: str) -> tuple[int, ...]:
-        value = self.attributes[name]
-        if not isinstance(value, tuple) or any(type(item) is not int for item in value):
-            raise TypeError(f"Attribute {name!r} must contain integers.")
-        return cast(tuple[int, ...], value)
-
-    def string_attribute(self, name: str) -> str:
-        value = self.attributes[name]
-        if type(value) is not str:
-            raise TypeError(f"Attribute {name!r} must be a string.")
-        return value
-
-
-class NumpyKernel(Protocol):
-    def __call__(self, context: NumpyKernelContext) -> tuple[Array, ...]: ...
-
-
-def _elementwise(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _elementwise(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     op_type = context.op_type
     unary = _UNARY_FUNCTIONS.get(op_type)
@@ -71,7 +23,7 @@ def _elementwise(context: NumpyKernelContext) -> tuple[Array, ...]:
     return _special_elementwise(context)
 
 
-def _special_elementwise(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _special_elementwise(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     op_type = context.op_type
     if op_type == "Cast":
@@ -116,7 +68,7 @@ def _divide(left: Array, right: Array) -> Array:
 
 
 def _optional_scalar(
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
     index: int,
 ) -> bool | int | float | None:
     if index >= len(context.inputs) or context.inputs[index] is None:
@@ -127,7 +79,7 @@ def _optional_scalar(
     raise TypeError(f"Input at index {index} must be a numeric scalar.")
 
 
-def _einsum(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _einsum(context: ReferenceKernelContext) -> tuple[Array, ...]:
     from firefly.ir.einsum import parse_equation
 
     operands = tuple(value for value in context.inputs if value is not None)
@@ -137,11 +89,11 @@ def _einsum(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(np.einsum(equation.explicit, *operands)),)
 
 
-def _matmul(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _matmul(context: ReferenceKernelContext) -> tuple[Array, ...]:
     return (np.asarray(np.matmul(context.input(0), context.input(1))),)
 
 
-def _gemm(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _gemm(context: ReferenceKernelContext) -> tuple[Array, ...]:
     left = context.input(0)
     right = context.input(1)
     if context.attributes["transA"]:
@@ -155,7 +107,7 @@ def _gemm(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(result),)
 
 
-def _conv(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _conv(context: ReferenceKernelContext) -> tuple[Array, ...]:
     bias = (
         context.input(2)
         if len(context.inputs) > 2 and context.inputs[2] is not None
@@ -175,7 +127,7 @@ def _convolve(
     value: Array,
     weight: Array,
     bias: Array | None,
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
     *,
     accumulator_dtype: np.dtype[np.generic],
 ) -> Array:
@@ -246,7 +198,7 @@ def _spatial_windows(
     return windows[(slice(None), slice(None), *slices)]
 
 
-def _conv_transpose(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _conv_transpose(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     weight = context.input(1)
     spatial_rank = value.ndim - 2
@@ -312,7 +264,7 @@ def _conv_transpose(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (result,)
 
 
-def _pool(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _pool(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     spatial_rank = value.ndim - 2
     kernel = context.ints_attribute("kernel_shape")
@@ -398,7 +350,7 @@ def _average_pool(
 
 def _max_pool(
     value: Array,
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
     kernel: tuple[int, ...],
     dilations: tuple[int, ...],
     strides: tuple[int, ...],
@@ -437,13 +389,13 @@ def _max_pool(
     return (result,) if len(context.outputs) == 1 else (result, indices)
 
 
-def _global_average_pool(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _global_average_pool(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     axes = tuple(range(2, value.ndim))
     return (np.asarray(np.mean(value, axis=axes, keepdims=True, dtype=value.dtype)),)
 
 
-def _max_unpool(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _max_unpool(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     indices = context.input(1)
     spatial_rank = value.ndim - 2
@@ -488,7 +440,7 @@ def _max_unpool(context: NumpyKernelContext) -> tuple[Array, ...]:
 
 
 def _spatial_attribute(
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
     name: str,
     length: int,
     default: tuple[int, ...],
@@ -502,7 +454,7 @@ def _spatial_attribute(
 
 
 def _forward_pads(
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
     input_shape: tuple[int, ...],
     kernel: tuple[int, ...],
     dilations: tuple[int, ...],
@@ -539,7 +491,7 @@ def _forward_pads(
 
 
 def _transposed_pads(
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
     input_shape: tuple[int, ...],
     kernel: tuple[int, ...],
     dilations: tuple[int, ...],
@@ -586,7 +538,7 @@ def _lowest(dtype: np.dtype[np.generic]) -> int | float:
     return -np.inf
 
 
-def _normalization(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _normalization(context: ReferenceKernelContext) -> tuple[Array, ...]:
     if context.op_type == "BatchNormalization":
         return _batch_normalization(context)
     if context.op_type == "Dropout":
@@ -600,7 +552,7 @@ def _normalization(context: NumpyKernelContext) -> tuple[Array, ...]:
     raise RuntimeError(f"Missing normalization implementation for {context.op_type}.")
 
 
-def _batch_normalization(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _batch_normalization(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     scale = context.input(1)
     bias = context.input(2)
@@ -637,7 +589,7 @@ def _batch_normalization(context: NumpyKernelContext) -> tuple[Array, ...]:
     )
 
 
-def _dropout(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _dropout(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     ratio_value = (
         context.input(1)
@@ -675,7 +627,7 @@ def _dropout(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (result,) if len(context.outputs) == 1 else (result, random_mask)
 
 
-def _layer_normalization(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _layer_normalization(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     axis = context.int_attribute("axis") % value.ndim
     axes = tuple(range(axis, value.ndim))
@@ -701,7 +653,7 @@ def _layer_normalization(context: NumpyKernelContext) -> tuple[Array, ...]:
     return tuple(outputs)
 
 
-def _softmax(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _softmax(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     if value.size == 0:
         return (value,)
@@ -722,7 +674,7 @@ def _softmax(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(result, dtype=value.dtype),)
 
 
-def _softmax_cross_entropy(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _softmax_cross_entropy(context: ReferenceKernelContext) -> tuple[Array, ...]:
     scores = context.input(0)
     labels = context.input(1)
     shifted = scores - np.max(scores, axis=1, keepdims=True)
@@ -767,7 +719,7 @@ def _softmax_cross_entropy(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (loss, log_probabilities.astype(scores.dtype))
 
 
-def _reduction(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _reduction(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     axes = _reduction_axes(context)
     if axes == () and context.int_attribute("noop_with_empty_axes"):
@@ -793,7 +745,7 @@ def _reduction(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(result),)
 
 
-def _reduction_axes(context: NumpyKernelContext) -> tuple[int, ...] | None:
+def _reduction_axes(context: ReferenceKernelContext) -> tuple[int, ...] | None:
     if len(context.inputs) < 2 or context.inputs[1] is None:
         return None
     axes = tuple(int(axis) for axis in context.input(1).flat)
@@ -843,7 +795,7 @@ def _reduce_max(
     return np.full(output_shape, minimum, dtype=value.dtype)
 
 
-def _concat(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _concat(context: ReferenceKernelContext) -> tuple[Array, ...]:
     values = tuple(value for value in context.inputs if value is not None)
     return (
         np.asarray(
@@ -852,17 +804,17 @@ def _concat(context: NumpyKernelContext) -> tuple[Array, ...]:
     )
 
 
-def _expand(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _expand(context: ReferenceKernelContext) -> tuple[Array, ...]:
     requested = tuple(int(dimension) for dimension in context.input(1).flat)
     shape = np.broadcast_shapes(context.input(0).shape, requested)
     return (np.asarray(np.broadcast_to(context.input(0), shape)),)
 
 
-def _flatten(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _flatten(context: ReferenceKernelContext) -> tuple[Array, ...]:
     return (np.asarray(context.input(0).reshape(context.outputs[0].shape)),)
 
 
-def _gather(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _gather(context: ReferenceKernelContext) -> tuple[Array, ...]:
     return (
         np.asarray(
             np.take(
@@ -874,7 +826,7 @@ def _gather(context: NumpyKernelContext) -> tuple[Array, ...]:
     )
 
 
-def _gather_elements(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _gather_elements(context: ReferenceKernelContext) -> tuple[Array, ...]:
     data = context.input(0)
     indices = context.input(1)
     axis = context.int_attribute("axis") % data.ndim
@@ -885,7 +837,7 @@ def _gather_elements(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(data[tuple(coordinates)]),)
 
 
-def _gather_nd(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _gather_nd(context: ReferenceKernelContext) -> tuple[Array, ...]:
     data = context.input(0)
     indices = context.input(1)
     batch_dims = context.int_attribute("batch_dims")
@@ -899,7 +851,7 @@ def _gather_nd(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (result,)
 
 
-def _pad(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _pad(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     pads = tuple(int(pad) for pad in context.input(1).flat)
     if len(context.inputs) > 3 and context.inputs[3] is not None:
@@ -931,7 +883,7 @@ def _pad(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(result),)
 
 
-def _reshape(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _reshape(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     requested = [int(dimension) for dimension in context.input(1).flat]
     if not context.int_attribute("allowzero"):
@@ -942,13 +894,13 @@ def _reshape(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(value.reshape(requested)),)
 
 
-def _scatter(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _scatter(context: ReferenceKernelContext) -> tuple[Array, ...]:
     if context.op_type == "ScatterElements":
         return (_scatter_elements(context),)
     return (_scatter_nd(context),)
 
 
-def _scatter_elements(context: NumpyKernelContext) -> Array:
+def _scatter_elements(context: ReferenceKernelContext) -> Array:
     result = context.input(0).copy()
     indices = context.input(1)
     updates = context.input(2)
@@ -964,7 +916,7 @@ def _scatter_elements(context: NumpyKernelContext) -> Array:
     return result
 
 
-def _scatter_nd(context: NumpyKernelContext) -> Array:
+def _scatter_nd(context: ReferenceKernelContext) -> Array:
     result = context.input(0).copy()
     indices = context.input(1)
     updates = context.input(2)
@@ -995,7 +947,7 @@ def _scatter_update(
     return update_array
 
 
-def _shape(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _shape(context: ReferenceKernelContext) -> tuple[Array, ...]:
     start = context.int_attribute("start")
     end_value = context.attributes.get("end")
     if end_value is not None and type(end_value) is not int:
@@ -1004,11 +956,11 @@ def _shape(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(context.input(0).shape[slice(start, end)], dtype=np.int64),)
 
 
-def _size(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _size(context: ReferenceKernelContext) -> tuple[Array, ...]:
     return (np.asarray(context.input(0).size, dtype=np.int64),)
 
 
-def _slice(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _slice(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     starts = tuple(int(item) for item in context.input(1).flat)
     ends = tuple(int(item) for item in context.input(2).flat)
@@ -1032,7 +984,7 @@ def _slice(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(value[tuple(slices)]),)
 
 
-def _split(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _split(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     axis = context.int_attribute("axis")
     if len(context.inputs) > 1 and context.inputs[1] is not None:
@@ -1049,20 +1001,20 @@ def _split(context: NumpyKernelContext) -> tuple[Array, ...]:
     return tuple(np.asarray(part) for part in np.split(value, boundaries, axis=axis))
 
 
-def _squeeze(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _squeeze(context: ReferenceKernelContext) -> tuple[Array, ...]:
     if len(context.inputs) > 1 and context.inputs[1] is not None:
         axes = _normalize_axes(context.input(1), context.input(0).ndim)
         return (np.asarray(np.squeeze(context.input(0), axis=axes)),)
     return (np.asarray(np.squeeze(context.input(0))),)
 
 
-def _transpose(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _transpose(context: ReferenceKernelContext) -> tuple[Array, ...]:
     permutation = context.attributes.get("perm")
     axes = None if permutation is None else context.ints_attribute("perm")
     return (np.asarray(np.transpose(context.input(0), axes=axes)),)
 
 
-def _unsqueeze(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _unsqueeze(context: ReferenceKernelContext) -> tuple[Array, ...]:
     output_rank = context.input(0).ndim + context.input(1).size
     axes = _normalize_axes(context.input(1), output_rank)
     return (np.asarray(np.expand_dims(context.input(0), axis=axes)),)
@@ -1073,7 +1025,7 @@ def _normalize_axes(value: Array, rank: int) -> tuple[int, ...]:
 
 
 def _pad_mode(
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
 ) -> Literal["constant", "reflect", "edge", "wrap"]:
     mode = context.string_attribute("mode")
     if mode not in ("constant", "reflect", "edge", "wrap"):
@@ -1081,7 +1033,7 @@ def _pad_mode(
     return cast(Literal["constant", "reflect", "edge", "wrap"], mode)
 
 
-def _boolean(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _boolean(context: ReferenceKernelContext) -> tuple[Array, ...]:
     op_type = context.op_type
     if op_type == "And":
         result = np.logical_and(context.input(0), context.input(1))
@@ -1110,7 +1062,7 @@ def _boolean(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(result),)
 
 
-def _one_hot(context: NumpyKernelContext) -> Array:
+def _one_hot(context: ReferenceKernelContext) -> Array:
     indices = context.input(0)
     depth = int(context.input(1).item())
     values = context.input(2)
@@ -1127,7 +1079,7 @@ def _one_hot(context: NumpyKernelContext) -> Array:
     return np.asarray(hot * (values[1] - values[0]) + values[0])
 
 
-def _top_k(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _top_k(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     count = int(context.input(1).item())
     axis = context.int_attribute("axis") % value.ndim
@@ -1143,7 +1095,7 @@ def _top_k(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(top_values), top_indices.astype(np.int64))
 
 
-def _cumsum(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _cumsum(context: ReferenceKernelContext) -> tuple[Array, ...]:
     value = context.input(0)
     axis = int(context.input(1).item()) % value.ndim
     reverse = bool(context.int_attribute("reverse"))
@@ -1162,7 +1114,7 @@ def _cumsum(context: NumpyKernelContext) -> tuple[Array, ...]:
     return (np.asarray(result),)
 
 
-def _quantization(context: NumpyKernelContext) -> tuple[Array, ...]:
+def _quantization(context: ReferenceKernelContext) -> tuple[Array, ...]:
     if context.op_type == "QuantizeLinear":
         return (_quantize_linear(context),)
     if context.op_type == "DequantizeLinear":
@@ -1178,7 +1130,7 @@ def _quantization(context: NumpyKernelContext) -> tuple[Array, ...]:
     raise RuntimeError(f"Missing quantization implementation for {context.op_type}.")
 
 
-def _quantize_linear(context: NumpyKernelContext) -> Array:
+def _quantize_linear(context: ReferenceKernelContext) -> Array:
     value = context.input(0)
     axis = context.int_attribute("axis") % value.ndim
     scale = _reshape_quant_parameter(context.input(1), value.ndim, axis)
@@ -1193,7 +1145,7 @@ def _quantize_linear(context: NumpyKernelContext) -> Array:
     return np.asarray(np.clip(quantized, minimum, maximum), dtype=output_dtype)
 
 
-def _dequantize_linear(context: NumpyKernelContext) -> Array:
+def _dequantize_linear(context: ReferenceKernelContext) -> Array:
     value = context.input(0)
     axis = context.int_attribute("axis") % value.ndim
     scale = _reshape_quant_parameter(context.input(1), value.ndim, axis)
@@ -1208,7 +1160,7 @@ def _dequantize_linear(context: NumpyKernelContext) -> Array:
 
 
 def _dynamic_quantize_linear(
-    context: NumpyKernelContext,
+    context: ReferenceKernelContext,
 ) -> tuple[Array, ...]:
     value = context.input(0)
     maximum = np.float32(max(0, float(np.max(value))))
@@ -1225,7 +1177,7 @@ def _dynamic_quantize_linear(
     )
 
 
-def _matmul_integer(context: NumpyKernelContext) -> Array:
+def _matmul_integer(context: ReferenceKernelContext) -> Array:
     left = context.input(0).astype(np.int32)
     right = context.input(1).astype(np.int32)
     if len(context.inputs) > 2 and context.inputs[2] is not None:
@@ -1265,7 +1217,7 @@ def _wrap_int32(value: Array) -> Array:
     return np.asarray(value, dtype=np.int64).astype(np.int32)
 
 
-def _qlinear_matmul(context: NumpyKernelContext) -> Array:
+def _qlinear_matmul(context: ReferenceKernelContext) -> Array:
     left_input = context.input(0)
     right_input = context.input(3)
     left = left_input.astype(np.int32) - _reshape_matmul_parameter(
@@ -1298,7 +1250,7 @@ def _qlinear_matmul(context: NumpyKernelContext) -> Array:
     )
 
 
-def _qlinear_conv(context: NumpyKernelContext) -> Array:
+def _qlinear_conv(context: ReferenceKernelContext) -> Array:
     value = context.input(0).astype(np.int32) - context.input(2).astype(np.int32)
     weight = context.input(3).astype(np.int32)
     weight_zero_point = context.input(5).astype(np.int32)
@@ -1444,15 +1396,15 @@ _BINARY_FUNCTIONS: dict[str, Callable[[Array, Array], object]] = {
     "Sub": np.subtract,
 }
 
-_NUMPY_KERNELS: dict[str, NumpyKernel] = dict.fromkeys(
+_REFERENCE_KERNELS: dict[str, ReferenceKernel] = dict.fromkeys(
     _ELEMENTWISE_OPERATORS,
     _elementwise,
 )
-_NUMPY_KERNELS.update(dict.fromkeys(_REDUCTION_OPERATORS, _reduction))
-_NUMPY_KERNELS.update(dict.fromkeys(_BOOLEAN_OPERATORS, _boolean))
-_NUMPY_KERNELS.update(dict.fromkeys(_NORMALIZATION_OPERATORS, _normalization))
-_NUMPY_KERNELS.update(dict.fromkeys(_QUANTIZATION_OPERATORS, _quantization))
-_NUMPY_KERNELS.update(
+_REFERENCE_KERNELS.update(dict.fromkeys(_REDUCTION_OPERATORS, _reduction))
+_REFERENCE_KERNELS.update(dict.fromkeys(_BOOLEAN_OPERATORS, _boolean))
+_REFERENCE_KERNELS.update(dict.fromkeys(_NORMALIZATION_OPERATORS, _normalization))
+_REFERENCE_KERNELS.update(dict.fromkeys(_QUANTIZATION_OPERATORS, _quantization))
+_REFERENCE_KERNELS.update(
     {
         "Floor": _elementwise,
         "Round": _elementwise,
@@ -1488,15 +1440,8 @@ _NUMPY_KERNELS.update(
         "Unsqueeze": _unsqueeze,
     }
 )
+_REFERENCE_KERNELS.update(dict.fromkeys(("If", "Scan", "Loop"), control_kernel))
 
 
-def _control_flow(context: NumpyKernelContext) -> tuple[Array, ...]:
-    from firefly.ir.control import control_numpy_kernels
-
-    return control_numpy_kernels(context)
-
-
-def numpy_kernel(op_type: str) -> NumpyKernel | None:
-    if op_type in {"If", "Scan", "Loop"}:
-        return _control_flow
-    return _NUMPY_KERNELS.get(op_type)
+def reference_kernel(op_type: str) -> ReferenceKernel | None:
+    return _REFERENCE_KERNELS.get(op_type)

@@ -414,7 +414,7 @@ def test_kernel_cases_cover_the_full_backend_profile() -> None:
     assert backend.capabilities.dtypes == frozenset(DType)
     assert backend.capabilities.devices == frozenset(("cpu",))
     for name, operator in OPERATOR_REGISTRY.items():
-        assert operator.numpy_kernel is not None, name
+        assert operator.reference_kernel is not None, name
 
 
 @pytest.mark.parametrize("op_type", tuple(_CASES))

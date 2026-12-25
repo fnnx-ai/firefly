@@ -21,7 +21,7 @@ from firefly.dtypes import (
 from firefly.ir.gradients import GradientRule, gradient_rule
 from firefly.ir.inference import InferenceRule, inference_rule
 from firefly.ir.model import AttributeValue, Graph, Value
-from firefly.ir.numpy_kernels import NumpyKernel, numpy_kernel
+from firefly.ir.reference import ReferenceKernel, reference_kernel
 
 OPSET_VERSION = 24
 
@@ -127,7 +127,7 @@ class Operator:
         repr=False,
         compare=False,
     )
-    numpy_kernel: NumpyKernel | None = field(
+    reference_kernel: ReferenceKernel | None = field(
         default=None,
         repr=False,
         compare=False,
@@ -320,7 +320,7 @@ def _operator(
         differentiable=registered_gradient is not None,
         attributes={attribute.name: attribute for attribute in attributes},
         validator=validator,
-        numpy_kernel=numpy_kernel(name),
+        reference_kernel=reference_kernel(name),
     )
 
 
@@ -520,6 +520,7 @@ def _reduction_attributes() -> tuple[AttributeSchema, ...]:
 
 def _neural_operators() -> tuple[Operator, ...]:
     from firefly.ir import neural, neural_gradients
+    from firefly.ir.reference import neural as neural_kernels
 
     normalization = {
         "epsilon": _attribute("epsilon", AttributeKind.FLOAT, default=1e-5, minimum=0),
@@ -538,7 +539,7 @@ def _neural_operators() -> tuple[Operator, ...]:
             _constraints(T=_FLOAT),
             inference_rule=inference_rule("Relu"),
             gradient_rule=neural_gradients.gelu_gradient,
-            numpy_kernel=neural.gelu,
+            reference_kernel=neural_kernels.gelu,
             differentiable=True,
             attributes={
                 "approximate": _attribute(
@@ -556,7 +557,7 @@ def _neural_operators() -> tuple[Operator, ...]:
             _constraints(T=_FLOAT),
             inference_rule=inference_rule("Relu"),
             gradient_rule=neural_gradients.swish_gradient,
-            numpy_kernel=neural.swish,
+            reference_kernel=neural_kernels.swish,
             differentiable=True,
             attributes={"alpha": _attribute("alpha", AttributeKind.FLOAT, default=1.0)},
         ),
@@ -567,7 +568,7 @@ def _neural_operators() -> tuple[Operator, ...]:
             _constraints(T=_FLOAT, V=_FLOAT),
             inference_rule=neural.infer_rms_norm,
             gradient_rule=neural_gradients.normalization_gradient,
-            numpy_kernel=neural.normalization,
+            reference_kernel=neural_kernels.normalization,
             differentiable=True,
             attributes={
                 **normalization,
@@ -581,7 +582,7 @@ def _neural_operators() -> tuple[Operator, ...]:
             _constraints(T=_FLOAT),
             inference_rule=neural.infer_group_norm,
             gradient_rule=neural_gradients.normalization_gradient,
-            numpy_kernel=neural.normalization,
+            reference_kernel=neural_kernels.normalization,
             differentiable=True,
             attributes={
                 **normalization,
@@ -602,7 +603,7 @@ def _neural_operators() -> tuple[Operator, ...]:
             _constraints(T=_FLOAT16_32, M=_INT64),
             inference_rule=neural.infer_rotary,
             gradient_rule=neural_gradients.rotary_gradient,
-            numpy_kernel=neural.rotary,
+            reference_kernel=neural_kernels.rotary,
             differentiable=True,
             attributes={
                 "num_heads": _attribute("num_heads", AttributeKind.INT, minimum=1),
@@ -637,7 +638,7 @@ def _neural_operators() -> tuple[Operator, ...]:
             _constraints(T1=_FLOAT, T2=_FLOAT, U=_ALL, I=_INT64),
             inference_rule=neural.infer_attention,
             gradient_rule=neural_gradients.attention_gradient,
-            numpy_kernel=neural.attention,
+            reference_kernel=neural_kernels.attention,
             differentiable=True,
             attributes={
                 "qk_matmul_output_mode": _attribute(

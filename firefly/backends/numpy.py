@@ -10,7 +10,7 @@ import numpy.typing as npt
 
 from firefly.dtypes import DType, normalize_dtype
 from firefly.ir.model import Array, AttributeValue, Graph, Node, Value
-from firefly.ir.numpy_kernels import NumpyKernel, NumpyKernelContext
+from firefly.ir.reference import ReferenceKernel, ReferenceKernelContext
 from firefly.ir.registry import OPERATOR_REGISTRY
 
 from .base import (
@@ -26,7 +26,7 @@ type RandomStateData = tuple[str, Array, int, int, float]
 @dataclass(frozen=True, slots=True)
 class _CompiledNode:
     node: Node
-    kernel: NumpyKernel
+    kernel: ReferenceKernel
     attributes: Mapping[str, AttributeValue]
     random_state: np.random.RandomState | None
     bodies: Mapping[str, NumpyExecutable]
@@ -46,7 +46,7 @@ class NumpyExecutable:
             kernel_inputs = tuple(
                 None if value is None else values[value.name] for value in node.inputs
             )
-            context = NumpyKernelContext(
+            context = ReferenceKernelContext(
                 node.op_type,
                 kernel_inputs,
                 compiled_node.attributes,
@@ -186,7 +186,7 @@ class NumpyBackend:
 
 def _compile_node(node: Node) -> _CompiledNode:
     operator = OPERATOR_REGISTRY[node.op_type]
-    kernel = operator.numpy_kernel
+    kernel = operator.reference_kernel
     if kernel is None:
         raise BackendCapabilityError(
             f"The numpy backend does not support {node.label}."
@@ -307,7 +307,7 @@ _NUMPY_CAPABILITIES = BackendCapabilities(
     operators=frozenset(
         name
         for name, operator in OPERATOR_REGISTRY.items()
-        if operator.numpy_kernel is not None
+        if operator.reference_kernel is not None
     ),
     dtypes=frozenset(DType),
     devices=frozenset(("cpu",)),
