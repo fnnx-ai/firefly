@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="Firefly logo" src="https://fnnx.ai/logos/firefly.svg" width="250" height="250">
+  <img alt="Firefly logo" src="https://fnnx.ai/logos/firefly.svg" height="250">
 </div>
 
 # Firefly

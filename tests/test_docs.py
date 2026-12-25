@@ -13,7 +13,12 @@ _PAGES = [_ROOT / "README.md", *sorted((_ROOT / "docs").glob("*.md"))]
 
 def test_readme_uses_fnnx_project_logo() -> None:
     readme = (_ROOT / "README.md").read_text()
-    assert 'src="https://fnnx.ai/logos/firefly.svg"' in readme
+    logo = re.search(
+        r'<img\b[^>]*src="https://fnnx\.ai/logos/firefly\.svg"[^>]*>', readme
+    )
+    assert logo is not None
+    # GitHub adds a background when both image dimensions are set.
+    assert len(re.findall(r"\s(?:width|height)\s*=", logo[0])) == 1
 
 
 @pytest.mark.parametrize("page", _PAGES, ids=lambda path: path.name)
